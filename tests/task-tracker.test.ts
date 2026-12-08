@@ -11,7 +11,7 @@ import {
   type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import taskTracker from "../extensions/task-tracker.js";
+import taskTracker from "../extensions/task-tracker.ts";
 
 test("a bundled task session resumes and reconciles its original plan IDs", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-task-tracker-"));
