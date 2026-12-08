@@ -14,7 +14,7 @@
     "url": "git+https://github.com/DysektAI/pi-task-tracker.git"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^22.19.0 || >=23.8.0"
   },
   "scripts": {
     "test": "node --test tests/*.test.ts",

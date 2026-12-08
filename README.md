@@ -26,4 +26,7 @@ needed.
 
 ## Development
 
+Use Node.js 22.19+ on 22.x, 23.8+ on 23.x, or 24+. Earlier 23.x releases
+lack Zstandard support needed by the Pi SDK.
+
 Run `npm ci --ignore-scripts` and `npm run verify`.
