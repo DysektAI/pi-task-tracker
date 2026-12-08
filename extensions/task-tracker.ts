@@ -156,7 +156,7 @@ export default function taskTrackerExtension(pi: ExtensionAPI) {
 	const now = () => new Date().toISOString();
 
 	const snapshot = (): TaskStoreSnapshot => ({
-		tasks: Array.from(tasks.values()),
+		tasks: structuredClone(Array.from(tasks.values())),
 		sessionId,
 	});
 
@@ -209,6 +209,12 @@ export default function taskTrackerExtension(pi: ExtensionAPI) {
 
 	// ─── State reconstruction ──────────────────────────────────────────────
 
+	const restoreSnapshot = (state: Partial<TaskStoreSnapshot> | undefined) => {
+		if (!state?.tasks) return;
+		tasks = new Map(structuredClone(state.tasks).map((task) => [task.id, task]));
+		if (state.sessionId) sessionId = state.sessionId;
+	};
+
 	const reconstructState = (ctx: ExtensionContext) => {
 		tasks = new Map();
 		planTaskIds = [];
@@ -218,10 +224,9 @@ export default function taskTrackerExtension(pi: ExtensionAPI) {
 				entry.type === "custom" &&
 				entry.customType === "task-tracker-plan-ids"
 			) {
-				const data = entry.data as { planTaskIds: string[] } | undefined;
-				if (data?.planTaskIds) {
-					planTaskIds = data.planTaskIds;
-				}
+				const data = entry.data as (Partial<TaskStoreSnapshot> & { planTaskIds?: string[] }) | undefined;
+				if (data?.planTaskIds) planTaskIds = data.planTaskIds;
+				restoreSnapshot(data);
 			}
 
 			if (entry.type !== "message") continue;
@@ -238,16 +243,7 @@ export default function taskTrackerExtension(pi: ExtensionAPI) {
 			];
 			if (!ourTools.includes(msg.toolName ?? "")) continue;
 
-			const details = msg.details as TaskStoreSnapshot | undefined;
-			if (details?.tasks) {
-				tasks = new Map();
-				for (const t of details.tasks) {
-					tasks.set(t.id, t);
-				}
-				if (details.sessionId) {
-					sessionId = details.sessionId;
-				}
-			}
+			restoreSnapshot(msg.details as TaskStoreSnapshot | undefined);
 		}
 
 		updateWidget(ctx);
@@ -948,7 +944,7 @@ export default function taskTrackerExtension(pi: ExtensionAPI) {
 				task.updatedAt = now();
 			}
 			planTaskIds = [];
-			pi.appendEntry("task-tracker-plan-ids", { planTaskIds: [] });
+			pi.appendEntry("task-tracker-plan-ids", { planTaskIds: [], ...snapshot() });
 
 			updateWidget(ctx);
 			ctx.ui.notify("All tasks cleared", "info");

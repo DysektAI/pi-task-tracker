@@ -7,6 +7,7 @@ import {
   SessionManager,
   type ExtensionAPI,
   type ExtensionContext,
+  type ExtensionCommandContext,
   type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -48,7 +49,7 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
 
   const sessionManager = SessionManager.open(sessionPath);
   const tools = new Map<string, ToolDefinition>();
-  const commands = new Set<string>();
+  const commands = new Map<string, (args: string, context: ExtensionCommandContext) => Promise<void>>();
   const emitted: unknown[] = [];
   const handlers = new Map<string, (event: unknown, context: ExtensionContext) => Promise<unknown>>();
   taskTracker({
@@ -56,9 +57,11 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
       assert.ok(!tools.has(tool.name), `duplicate tool ${tool.name}`);
       tools.set(tool.name, tool);
     },
-    registerCommand(name: string) {
+    registerCommand(name: string, command: {
+      handler: (args: string, context: ExtensionCommandContext) => Promise<void>;
+    }) {
       assert.ok(!commands.has(name), `duplicate command ${name}`);
-      commands.add(name);
+      commands.set(name, command.handler);
     },
     on(name: string, handler: (event: unknown, context: ExtensionContext) => Promise<unknown>) {
       handlers.set(name, handler);
@@ -69,7 +72,12 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
   } as unknown as ExtensionAPI);
   const ctx = {
     sessionManager,
-    ui: { setWidget() {}, theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
+    ui: {
+      setWidget() {},
+      notify() {},
+      confirm: async () => true,
+      theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text },
+    },
   } as unknown as ExtensionToolContext;
   const execute = (name: string, parameters: Record<string, unknown>) => {
     const tool = tools.get(name);
@@ -82,7 +90,7 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
     return handler({ type }, ctx);
   };
   assert.deepEqual([...tools.keys()], ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "update_plan"]);
-  assert.deepEqual([...commands], ["tasks", "task-clear", "task-export"]);
+  assert.deepEqual([...commands.keys()], ["tasks", "task-clear", "task-export"]);
 
   await emit("session_start");
   assert.deepEqual((await execute("TaskList", {})).details, { tasks: [first, second], sessionId });
@@ -95,6 +103,7 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
   await emit("session_tree");
   assert.equal(await readFile(sessionPath, "utf8"), contents);
 
+  const earlier = (await execute("TaskList", {})).details;
   const updated = await execute("update_plan", {
     plan: [
       { step: first.subject, status: "completed" },
@@ -112,4 +121,20 @@ test("a bundled task session resumes and reconciles its original plan IDs", asyn
   assert.deepEqual(tasks.map(({ id, status }) => [id, status]), [
     [first.id, "completed"], [second.id, "completed"],
   ]);
+  assert.deepEqual(earlier, { tasks: [first, second], sessionId }, "earlier tool results remain unchanged");
+  await emit("session_tree");
+  assert.deepEqual((await execute("TaskList", {})).details, { tasks: [first, second], sessionId },
+    "reconstructing the earlier branch must not see later in-memory changes");
+
+  const clear = commands.get("task-clear");
+  assert.ok(clear);
+  await clear("", ctx as unknown as ExtensionCommandContext);
+  const entry = emitted.at(-1) as { customType: string; data: unknown };
+  sessionManager.appendCustomEntry(entry.customType, entry.data);
+  const reopened = SessionManager.open(sessionPath);
+  Object.assign(ctx, { sessionManager: reopened });
+  await emit("session_start");
+  const cleared = (await execute("TaskList", {})).details as { tasks: { status: string }[] };
+  assert.deepEqual(cleared.tasks.map(({ status }) => status), ["deleted", "deleted"],
+    "cleared tasks must stay cleared after resume");
 });
